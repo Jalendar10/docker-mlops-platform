@@ -1,30 +1,27 @@
-version: '3.8'
-
 services:
-  ml-trainer:
+  mlops-platform:
     build: 
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: docker/Dockerfile
     container_name: mlops_platform_by_jalendar_reddy
     ports:
       - "8501:8501"  # Streamlit App
-      - "5001:5001"  # MLflow UI
+      - "8000:8000"  # FastAPI
+      - "5555:5555"  # MLflow UI (changed from 5000 to avoid conflicts)
     volumes:
-      - ./uploads:/app/uploads
-      - ./models:/app/models
-      - ./mlruns:/app/mlruns
-      - ./logs:/app/logs
+      - ../uploads:/app/uploads
+      - ../models:/app/models
+      - ../mlruns:/app/mlruns
+      - ../logs:/app/logs
     environment:
-      - MLFLOW_TRACKING_URI=http://localhost:5001
+      - MLFLOW_TRACKING_URI=file:./mlruns
       - STREAMLIT_SERVER_PORT=8501
       - STREAMLIT_SERVER_ADDRESS=0.0.0.0
-      - STREAMLIT_SERVER_ENABLE_CORS=false
-      - STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false
       - STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
-      - STREAMLIT_GLOBAL_DEVELOPMENT_MODE=false
+      - PYTHONPATH=/app
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health", "&&", "curl", "-f", "http://localhost:5001/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
       interval: 30s
       timeout: 15s
       retries: 3

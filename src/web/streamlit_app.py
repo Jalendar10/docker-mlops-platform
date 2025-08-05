@@ -6,7 +6,11 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import mlflow
 import mlflow.sklearn
-from ml_trainer import MLModelTrainer
+import sys
+import os
+# Add project root to Python path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+from src.ml.ml_trainer import MLModelTrainer
 import tempfile
 import zipfile
 import os
@@ -17,6 +21,7 @@ import socket
 import subprocess
 import sys
 import time
+import math
 
 # Page configuration
 st.set_page_config(
@@ -680,7 +685,9 @@ def main():
     display_urls()
     
     # Initialize MLflow
-    mlflow.set_tracking_uri("file:./mlruns")
+    # Configure MLflow tracking URI for Docker environment
+    mlflow_tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5001")
+    mlflow.set_tracking_uri(mlflow_tracking_uri)
     mlflow.set_experiment("Advanced_MLOps_Experiments_by_JALENDAR_REDDY")
     
     # Initialize session state
@@ -838,8 +845,50 @@ def main():
     with tab2:
         st.markdown("### 🤖 Model Training Configuration")
         
+        # Dataset selection in training tab
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.markdown("#### 📂 Select Dataset")
+            # Get available datasets
+            available_datasets = st.session_state.trainer.get_available_datasets()
+            
+            # Dataset category selection
+            category = st.selectbox(
+                "Dataset Category",
+                list(available_datasets.keys()),
+                help="Choose from toy, real-world, or generated datasets",
+                key="training_category"
+            )
+            
+            # Dataset selection
+            dataset = st.selectbox(
+                "Dataset",
+                available_datasets[category],
+                help="Choose a specific dataset from the selected category",
+                key="training_dataset"
+            )
+            
+            if st.button("📥 Load Dataset for Training", use_container_width=True):
+                try:
+                    with st.spinner(f"Loading {dataset} dataset..."):
+                        st.session_state.data = st.session_state.trainer.load_sample_data(dataset)
+                        st.success(f"✅ Loaded {dataset} dataset - {st.session_state.data.shape[0]} rows, {st.session_state.data.shape[1]} columns")
+                        st.rerun()
+                except Exception as e:
+                    st.error(f"❌ Error loading dataset: {str(e)}")
+        
+        with col2:
+            if st.session_state.data is not None:
+                st.markdown("#### 📊 Dataset Overview")
+                st.write(f"**Shape:** {st.session_state.data.shape[0]} rows × {st.session_state.data.shape[1]} columns")
+                st.write("**Sample Data:**")
+                st.dataframe(st.session_state.data.head(3), use_container_width=True)
+            else:
+                st.info("👈 Load a dataset to begin training")
+        
         if st.session_state.data is None:
-            st.warning("⚠️ Please load a dataset first in the Data Loading tab.")
+            st.warning("⚠️ Please load a dataset first.")
             return
         
         # Feature and target selection
@@ -898,49 +947,128 @@ def main():
                 return
             
             try:
-                with st.spinner("🔄 Training models... This may take a few minutes."):
-                    # Prepare data
-                    st.session_state.trainer.prepare_data(
-                        st.session_state.data,
-                        feature_columns,
-                        target_column,
-                        test_size
-                    )
+                # Create placeholders for real-time updates
+                status_placeholder = st.empty()
+                logs_placeholder = st.empty()
+                progress_placeholder = st.empty()
+                
+                with status_placeholder.container():
+                    st.info("🔄 Starting training process...")
+                
+                # Prepare data
+                st.session_state.trainer.prepare_data(
+                    st.session_state.data,
+                    feature_columns,
+                    target_column,
+                    test_size
+                )
+                
+                # Get the current run ID
+                current_run_id = st.session_state.trainer.current_run_id
+                
+                with status_placeholder.container():
+                    st.info(f"📋 Training Run ID: `{current_run_id}`")
+                    st.info("🔄 Training models... This may take a few minutes.")
+                
+                # Start MLflow run
+                with mlflow.start_run(run_name=f"Training_{current_run_id}"):
+                    # Log parameters
+                    mlflow.log_param("run_id", current_run_id)
+                    mlflow.log_param("features", feature_columns)
+                    mlflow.log_param("target", target_column)
+                    mlflow.log_param("test_size", test_size)
+                    mlflow.log_param("dataset_shape", st.session_state.data.shape)
+                    mlflow.log_param("problem_type", st.session_state.trainer.problem_type)
+                    mlflow.log_param("developed_by", "JALENDAR REDDY")
                     
-                    # Start MLflow run
-                    with mlflow.start_run(run_name=f"Training_{datetime.now().strftime('%Y%m%d_%H%M%S')}"):
-                        # Log parameters
-                        mlflow.log_param("features", feature_columns)
-                        mlflow.log_param("target", target_column)
-                        mlflow.log_param("test_size", test_size)
-                        mlflow.log_param("dataset_shape", st.session_state.data.shape)
-                        mlflow.log_param("problem_type", st.session_state.trainer.problem_type)
-                        mlflow.log_param("developed_by", "JALENDAR REDDY")
-                        
-                        # Train models
-                        results = st.session_state.trainer.train_all_models()
-                        
-                        # Log metrics
-                        for model_name, metrics in st.session_state.trainer.results.items():
-                            if 'error' not in metrics:
-                                for metric_name, value in metrics.items():
+                    # Train models with real-time log updates
+                    results = st.session_state.trainer.train_all_models()
+                    
+                    # Display final logs
+                    final_logs = st.session_state.trainer.get_run_logs(current_run_id)
+                    if final_logs:
+                        with logs_placeholder.container():
+                            st.markdown("#### 📝 Training Logs")
+                            log_text = "\n".join([f"[{log['timestamp']}] {log['level']}: {log['message']}" for log in final_logs])
+                            st.text_area("", value=log_text, height=200, disabled=True)
+                    
+                    # Log metrics
+                    run_results = st.session_state.trainer.get_run_results(current_run_id)
+                    for model_name, metrics in run_results.items():
+                        if 'error' not in metrics:
+                            for metric_name, value in metrics.items():
+                                if isinstance(value, (int, float)) and not math.isnan(value) and not math.isinf(value):
                                     mlflow.log_metric(f"{model_name}_{metric_name}", value)
-                        
-                        # Log best model
-                        if st.session_state.trainer.best_model:
-                            mlflow.sklearn.log_model(
-                                st.session_state.trainer.best_model,
-                                f"best_model_{st.session_state.trainer.best_model_name.replace(' ', '_')}"
-                            )
                     
-                    st.session_state.trained_models = st.session_state.trainer.trained_models
+                    # Log best model
+                    if st.session_state.trainer.best_model:
+                        mlflow.sklearn.log_model(
+                            st.session_state.trainer.best_model,
+                            f"best_model_{st.session_state.trainer.best_model_name.replace(' ', '_')}"
+                        )
+                
+                st.session_state.trained_models = st.session_state.trainer.trained_models
+                
+                # Display run metadata
+                run_metadata = st.session_state.trainer.get_run_metadata(current_run_id)
+                with status_placeholder.container():
                     st.success("✅ Training completed successfully!")
+                    st.json({
+                        "Run ID": run_metadata['id'],
+                        "Timestamp": run_metadata['timestamp'],
+                        "Problem Type": run_metadata['problem_type'],
+                        "Dataset Shape": run_metadata['dataset_shape'],
+                        "Best Model": run_metadata.get('best_model', 'None'),
+                        "Status": run_metadata['status'],
+                        "Total Logs": run_metadata['total_logs']
+                    })
                     
             except Exception as e:
                 st.error(f"❌ Training failed: {str(e)}")
+                import traceback
+                st.text_area("Error Details:", value=traceback.format_exc(), height=200)
     
     with tab3:
         st.markdown("### 📈 Results & Visualization")
+        
+        # Training Run History
+        st.markdown("#### 📋 Training Run History")
+        all_runs = st.session_state.trainer.list_all_runs()
+        
+        if all_runs:
+            # Create dropdown to select run
+            selected_run = st.selectbox(
+                "Select Training Run:",
+                options=all_runs,
+                index=len(all_runs)-1 if all_runs else 0,
+                format_func=lambda x: f"Run {x[:8]}... ({st.session_state.trainer.get_run_metadata(x).get('timestamp', 'Unknown')})"
+            )
+            
+            # Display run metadata
+            if selected_run:
+                run_metadata = st.session_state.trainer.get_run_metadata(selected_run)
+                
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    st.metric("Run ID", run_metadata['id'][:8] + "...")
+                with col2:
+                    st.metric("Problem Type", run_metadata['problem_type'])
+                with col3:
+                    st.metric("Status", run_metadata['status'])
+                
+                # Show run logs
+                with st.expander("📝 View Training Logs", expanded=False):
+                    run_logs = st.session_state.trainer.get_run_logs(selected_run)
+                    if run_logs:
+                        log_text = "\n".join([f"[{log['timestamp']}] {log['level']}: {log['message']}" for log in run_logs])
+                        st.text_area("Training Logs", value=log_text, height=300, disabled=True)
+                    else:
+                        st.info("No logs available for this run")
+                
+                # Get results for selected run
+                run_results = st.session_state.trainer.get_run_results(selected_run)
+                if run_results:
+                    st.session_state.trainer.results = run_results  # Update current results display
         
         if not st.session_state.trainer.results:
             st.warning("⚠️ No training results available. Please train models first.")
@@ -1059,6 +1187,145 @@ def main():
             
             with col2:
                 st.success("🎯 Recommended for deployment")
+        
+        # Enhanced Data Visualizations
+        st.markdown("---")
+        st.markdown("#### 🎨 Enhanced Data Visualizations")
+        
+        # Feature correlation heatmap
+        if st.session_state.data is not None:
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.markdown("##### 🔗 Feature Correlation Matrix")
+                numeric_cols = st.session_state.data.select_dtypes(include=[np.number]).columns
+                if len(numeric_cols) > 1:
+                    corr_matrix = st.session_state.data[numeric_cols].corr()
+                    fig = px.imshow(
+                        corr_matrix,
+                        text_auto=True,
+                        aspect="auto",
+                        title="Feature Correlation Heatmap",
+                        color_continuous_scale='RdBu'
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+                else:
+                    st.info("Not enough numeric features for correlation analysis")
+            
+            with col2:
+                st.markdown("##### 📈 Feature Distribution")
+                if len(numeric_cols) > 0:
+                    selected_feature = st.selectbox(
+                        "Select feature to analyze:",
+                        numeric_cols,
+                        key="feature_dist"
+                    )
+                    
+                    fig = px.histogram(
+                        st.session_state.data,
+                        x=selected_feature,
+                        nbins=30,
+                        title=f"Distribution of {selected_feature}",
+                        marginal="box"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+        
+        # Model comparison radar chart
+        if st.session_state.trainer.results and len(st.session_state.trainer.results) > 1:
+            st.markdown("---")
+            st.markdown("##### 🎯 Model Performance Radar Chart")
+            
+            # Prepare data for radar chart
+            radar_data = []
+            if st.session_state.trainer.problem_type == 'regression':
+                for model_name, metrics in st.session_state.trainer.results.items():
+                    if 'error' not in metrics:
+                        # Normalize R2 (0-1), invert RMSE and MAE for better visualization
+                        r2_norm = max(0, metrics['r2_score'])
+                        rmse_norm = 1 / (1 + metrics['rmse']) if metrics['rmse'] > 0 else 0
+                        mae_norm = 1 / (1 + metrics['mae']) if metrics['mae'] > 0 else 0
+                        
+                        radar_data.append({
+                            'Model': model_name,
+                            'R² Score': r2_norm,
+                            'RMSE (inv)': rmse_norm,
+                            'MAE (inv)': mae_norm
+                        })
+            else:
+                for model_name, metrics in st.session_state.trainer.results.items():
+                    if 'error' not in metrics:
+                        radar_data.append({
+                            'Model': model_name,
+                            'Accuracy': metrics['accuracy'],
+                            'Precision': metrics['precision'],
+                            'Recall': metrics['recall'],
+                            'F1 Score': metrics['f1_score']
+                        })
+            
+            if radar_data:
+                df_radar = pd.DataFrame(radar_data)
+                
+                # Create radar chart
+                fig = go.Figure()
+                
+                if st.session_state.trainer.problem_type == 'regression':
+                    metrics_cols = ['R² Score', 'RMSE (inv)', 'MAE (inv)']
+                else:
+                    metrics_cols = ['Accuracy', 'Precision', 'Recall', 'F1 Score']
+                
+                for _, row in df_radar.iterrows():
+                    fig.add_trace(go.Scatterpolar(
+                        r=[row[col] for col in metrics_cols],
+                        theta=metrics_cols,
+                        fill='toself',
+                        name=row['Model']
+                    ))
+                
+                fig.update_layout(
+                    polar=dict(
+                        radialaxis=dict(visible=True, range=[0, 1])
+                    ),
+                    showlegend=True,
+                    title="Model Performance Comparison (Radar Chart)"
+                )
+                st.plotly_chart(fig, use_container_width=True)
+        
+        # Training insights
+        st.markdown("---")
+        st.markdown("##### 🧠 Training Insights")
+        
+        col1, col2, col3 = st.columns(3)
+        
+        with col1:
+            st.metric(
+                "🎯 Total Models Trained",
+                len(st.session_state.trainer.results),
+                delta=None
+            )
+        
+        with col2:
+            successful_models = len([r for r in st.session_state.trainer.results.values() if 'error' not in r])
+            st.metric(
+                "✅ Successful Trainings",
+                successful_models,
+                delta=f"{(successful_models/len(st.session_state.trainer.results)*100):.1f}%" if st.session_state.trainer.results else "0%"
+            )
+        
+        with col3:
+            if st.session_state.trainer.problem_type == 'regression':
+                best_score = max([r['r2_score'] for r in st.session_state.trainer.results.values() if 'error' not in r], default=0)
+                st.metric(
+                    "🏆 Best R² Score",
+                    f"{best_score:.4f}",
+                    delta=None
+                )
+            else:
+                best_score = max([r['accuracy'] for r in st.session_state.trainer.results.values() if 'error' not in r], default=0)
+                st.metric(
+                    "🏆 Best Accuracy",
+                    f"{best_score:.4f}",
+                    delta=None
+                )
     
     with tab4:
         st.markdown("### 💾 Model Export & Deployment")
@@ -1079,48 +1346,124 @@ def main():
         )
         
         # Export options
-        col1, col2 = st.columns(2)
+        st.markdown("#### ⚙️ Deployment Package Contents")
+        st.markdown("""
+        The deployment package includes:
+        - ✅ **Trained ML Model**: Serialized model file
+        - ✅ **FastAPI Service**: REST API for predictions
+        - ✅ **Docker Configuration**: Dockerfile and docker-compose.yml
+        - ✅ **Setup Scripts**: Automated deployment for Windows (.bat) and Unix (.sh)
+        - ✅ **Documentation**: Complete setup and usage instructions
+        - ✅ **Health Monitoring**: API health checks and logging
         
-        with col1:
-            include_dataset = st.checkbox("📊 Include training dataset", value=True)
-            include_inference = st.checkbox("🔮 Include inference script", value=True)
-            include_requirements = st.checkbox("📋 Include requirements.txt", value=True)
+        **System Requirements Check:**
+        """)
         
-        with col2:
-            include_readme = st.checkbox("📖 Include documentation", value=True)
-            include_examples = st.checkbox("💡 Include usage examples", value=True)
-            include_metadata = st.checkbox("🏷️ Include model metadata", value=True)
+        # Check Docker status
+        docker_status = st.session_state.trainer.check_docker_status()
+        if docker_status['status'] == 'ready':
+            st.success(f"✅ Docker is ready: {docker_status['message']}")
+        elif docker_status['status'] == 'not_running':
+            st.warning(f"⚠️ {docker_status['message']}")
+        elif docker_status['status'] == 'not_installed':
+            st.error(f"❌ {docker_status['message']}")
+        else:
+            st.info(f"ℹ️ {docker_status['message']}")
+        
+        st.markdown("---")
         
         # Export button
-        if st.button("📦 Create Model Package", use_container_width=True, type="primary"):
+        if st.button("📦 Create Deployment Package", use_container_width=True, type="primary"):
             try:
-                with st.spinner("Creating model package..."):
-                    # Create model export package
-                    zip_data, zip_filename = create_model_export_package(
-                        selected_model,
-                        st.session_state.trainer,
-                        st.session_state.data,
-                        include_dataset,
-                        include_inference,
-                        include_requirements,
-                        include_readme,
-                        include_examples,
-                        include_metadata
+                with st.spinner("Creating deployment package..."):
+                    # Use the new export functionality from ml_trainer
+                    result = st.session_state.trainer.export_model_deployment(
+                        model_name=selected_model,
+                        export_path=f"./exported_model_{selected_model.replace(' ', '_').lower()}"
                     )
                 
-                st.success("✅ Model package created successfully!")
-                
-                # Download button
-                st.download_button(
-                    label=f"⬇️ Download {selected_model} Package",
-                    data=zip_data,
-                    file_name=zip_filename,
-                    mime="application/zip",
-                    use_container_width=True
-                )
+                if result['success']:
+                    st.success("✅ Deployment package created successfully!")
+                    
+                    # Show package details
+                    st.markdown("#### 📋 Package Details")
+                    col1, col2 = st.columns(2)
+                    
+                    with col1:
+                        st.info(f"**Model**: {result['model_name']}")
+                        st.info(f"**Docker Status**: {result['docker_status']['message']}")
+                    
+                    with col2:
+                        st.info(f"**Package Path**: {os.path.basename(result['zip_path'])}")
+                        st.info(f"**Export Path**: {os.path.basename(result['export_path'])}")
+                    
+                    # Download the ZIP file
+                    if os.path.exists(result['zip_path']):
+                        with open(result['zip_path'], 'rb') as f:
+                            zip_data = f.read()
+                        
+                        st.download_button(
+                            label=f"⬇️ Download {selected_model} Deployment Package",
+                            data=zip_data,
+                            file_name=os.path.basename(result['zip_path']),
+                            mime="application/zip",
+                            use_container_width=True
+                        )
+                    
+                    # Show deployment instructions
+                    st.markdown("#### 🚀 Deployment Instructions")
+                    st.markdown("""
+                    **For Windows Users:**
+                    1. Extract the downloaded ZIP file
+                    2. Double-click `deploy.bat` or run in Command Prompt
+                    
+                    **For Unix/Linux/macOS Users:**
+                    1. Extract the downloaded ZIP file
+                    2. Open Terminal in the extracted folder
+                    3. Run: `chmod +x deploy.sh && ./deploy.sh`
+                    
+                    **Manual Docker Setup:**
+                    ```bash
+                    docker-compose build
+                    docker-compose up -d
+                    ```
+                    
+                    **Access Your API:**
+                    - API Base: http://localhost:8000
+                    - Interactive Docs: http://localhost:8000/docs
+                    - Health Check: http://localhost:8000/health
+                    """)
+                    
+                else:
+                    st.error(f"❌ Export failed: {result['error']}")
+                    
+                    if 'Docker' in result['error']:
+                        st.markdown("""
+                        #### 🐳 Docker Installation Required
+                        
+                        To use the deployment package, you need Docker installed:
+                        
+                        **Install Docker Desktop:**
+                        - Windows/macOS: https://www.docker.com/products/docker-desktop
+                        - Linux: https://docs.docker.com/engine/install/
+                        
+                        **After installation:**
+                        1. Start Docker Desktop
+                        2. Try the export again
+                        """)
                 
             except Exception as e:
                 st.error(f"❌ Export failed: {str(e)}")
+                # Show the logs for debugging
+                if hasattr(st.session_state.trainer, 'get_training_logs'):
+                    logs = st.session_state.trainer.get_training_logs()
+                    if logs:
+                        with st.expander("🔍 Error Details"):
+                            for log in logs[-10:]:  # Show last 10 log entries
+                                if isinstance(log, dict):
+                                    st.text(f"[{log.get('timestamp', 'N/A')}] {log.get('level', 'INFO')}: {log.get('message', str(log))}")
+                                else:
+                                    st.text(str(log))
 
 def create_model_export_package(model_name, trainer, data, include_dataset, include_inference, include_requirements, include_readme, include_examples, include_metadata):
     """Create a comprehensive model export package"""

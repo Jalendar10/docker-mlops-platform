@@ -7,7 +7,7 @@ Developed by JALENDAR REDDY
 
 import pandas as pd
 import numpy as np
-from ml_trainer import MLModelTrainer
+from src.ml.ml_trainer import MLModelTrainer
 
 def test_regression_dataset():
     """Test with a regression dataset"""

@@ -6,7 +6,11 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import mlflow
 import mlflow.sklearn
-from ml_trainer import MLModelTrainer
+import sys
+import os
+# Add project root to Python path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+from src.ml.ml_trainer import MLModelTrainer
 import tempfile
 import zipfile
 import os

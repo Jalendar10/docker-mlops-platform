@@ -4,7 +4,7 @@ Quick test of the Model Export & Deployment functionality
 Developed by JALENDAR REDDY
 """
 
-from ml_trainer import MLModelTrainer
+from src.ml.ml_trainer import MLModelTrainer
 import sys
 import os
 

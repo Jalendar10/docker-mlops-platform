@@ -4,7 +4,7 @@ Test script for the new model export functionality
 Developed by JALENDAR REDDY
 """
 
-from ml_trainer import MLModelTrainer
+from src.ml.ml_trainer import MLModelTrainer
 import sys
 
 def main():

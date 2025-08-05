@@ -7,7 +7,10 @@ import zipfile
 import tempfile
 import shutil
 from werkzeug.utils import secure_filename
-from ml_trainer import MLModelTrainer
+import sys
+# Add project root to Python path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+from src.ml.ml_trainer import MLModelTrainer
 import joblib
 from datetime import datetime
 import secrets
@@ -15,7 +18,9 @@ import mlflow
 import mlflow.sklearn
 from functools import wraps
 
-app = Flask(__name__)
+app = Flask(__name__, 
+            template_folder='../web/templates',
+            static_folder='../web/static')
 app.secret_key = secrets.token_hex(32)  # Generate secure secret key
 app.config['UPLOAD_FOLDER'] = 'uploads'
 app.config['MODELS_FOLDER'] = 'models'
